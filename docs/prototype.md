@@ -55,3 +55,46 @@ Media3 Demo App auto-plays the sample named in `/tmp/slimvine-sample` (`Group / 
   would need manager integration (or a supported runtime overlay hook) rather than `/tmp` hacks.
 - HDCP policy streams depend on TV HDCP state and license server response.
 - ClearKey and clear streams should retain ATL behavior; retest before shipping.
+
+## Concrete prototype deploy steps used on the TV
+
+```sh
+# 1. build host artifacts
+native/build-jni.sh
+native/build-atlvdec.sh
+python3 scripts/build_api_impl.py
+
+# 2. upload libs/jar/atlvdec to /tmp/slimvine on the TV
+cd ~/dev/webos-atl
+scripts/tv-ssh.sh 'mkdir -p /tmp/slimvine /tmp/slimvine-cdm; chmod 777 /tmp/slimvine-cdm'
+scripts/tv-ssh.sh 'cat > /tmp/slimvine/libslimvine.so && chmod 755 /tmp/slimvine/libslimvine.so' < ~/dev/slimvine/work/native/libslimvine.so
+scripts/tv-ssh.sh 'cat > /tmp/slimvine/api-impl.jar && chmod 644 /tmp/slimvine/api-impl.jar' < ~/dev/slimvine/work/api-impl-slimvine.jar
+
+# 3. symlink farm runtime (/tmp/slimv/atl) with patched jar (one shell loop; links point at manager rt)
+M=/media/developer/apps/usr/palm/applications/io.github.sarahahzub.webosatl
+rm -rf /tmp/slimv; mkdir -p /tmp/slimv/atl; cd "$M/rt/atl"
+find . -type d | while read d; do mkdir -p "/tmp/slimv/atl/$d"; done
+find . -type f | while read f; do case "$f" in
+  ./lib/java/dex/android_translation_layer/api-impl.jar) ;;
+  *) ln -s "$M/rt/atl/${f#./}" "/tmp/slimv/atl/$f" ;; esac; done
+find . -type l | while read f; do ln -s "$(readlink "$f")" "/tmp/slimv/atl/$f"; done
+chmod -R a+rX /tmp/slimv
+cp /tmp/slimvine/api-impl.jar /tmp/slimv/atl/lib/java/dex/android_translation_layer/api-impl.jar
+
+# 4. copy manager rt/AppRun to /tmp/slimvine/AppRun with LP prefixed by /tmp/slimv/atl/lib:/tmp/slimv/atl/lib/art
+# 5. wrapper bin/run is patched atlvdec; wrapper bin/run.sh launches /tmp/slimvine/AppRun with
+#    SLIMVINE_LIB=/tmp/slimvine/libslimvine.so SLIMVINE_WIDEVINE=1 SLIMVINE_CDM_DIR=/tmp/slimvine-cdm
+#    and starts atlvdec with SLIMVINE_WIDEVINE=1
+printf '%s' 'Widevine DASH (policy tests) / HW secure all (L1)' > /tmp/slimvine-sample
+```
+
+Expected log lines in the app's `run/app.log`:
+```
+SLIMVINE: loaded native library /tmp/slimvine/libslimvine.so
+SLIMVINE: Widevine CDM open, svpVersion=30
+SLIMVINE: startSession cdm=... request=2048 bytes
+SLIMVINE: cdm keys sid=... n=8 usable=1 [...]
+SLIMVINE: license accepted for ..., usable=1
+```
+and in `run/vdec.log`: `Load {... "drm":{"type":"WIDEVINE_MODULAR"},"svpVersion":30, ...}` followed by
+`first frame presented`.
