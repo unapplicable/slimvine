@@ -2,7 +2,7 @@ package android.media;
 
 import java.nio.ByteBuffer;
 
-/** Widevine/ClearKey input handling for ATL's MediaCodec.queueSecureInputBuffer. */
+/** Legacy Widevine/ClearKey input handling for ATL's MediaCodec.queueSecureInputBuffer. */
 final class SlimvineMediaCodec {
 	private static boolean isAudio(String name) {
 		return "aac".equals(name) || "mp3".equals(name) || "opus".equals(name) || "ac3".equals(name)

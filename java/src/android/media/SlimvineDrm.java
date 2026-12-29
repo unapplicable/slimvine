@@ -2,7 +2,7 @@ package android.media;
 
 import java.util.HashMap;
 
-/** Native bridge to the TV's webOS Widevine CDM (Chromium CDM v8 on webOS 4.x). */
+/** Legacy JNI bridge to the TV's webOS Widevine CDM (CDM v8 on webOS 4.x). */
 final class SlimvineDrm {
 	// Bump if native/protocol changes.
 	private static final HashMap<String, Session> sessions = new HashMap<>();
@@ -19,7 +19,7 @@ final class SlimvineDrm {
 		try {
 			String path = System.getenv("SLIMVINE_LIB");
 			if (path == null || path.isEmpty())
-				path = "/tmp/slimvine/libslimvine.so";
+				path = "/tmp/slimvine/libslimvine-jni.so";
 			System.load(path);
 			loaded = true;
 			System.err.println("SLIMVINE: loaded native library " + path);

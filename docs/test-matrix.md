@@ -4,11 +4,16 @@ LG 65SM9010PLA (webOS 4.10.2), WebOS-ATL `feature/drm-provider-cutout`.
 Final verification (2026-12-29) used the rebuilt full ATL runtime
 (`atl32-renewal2-52478906342.sqfs`: updated `libtranslation_layer_main.so` and
 `api-impl.jar` with `MediaCodec.native_set_drm` and DRM renewal events), the
-production `atlvdec` built from the branch, and the real `libslimvine.so` with
-no `ATLVDEC_TEST_DRM` injection. Each sample was started through Media3 Demo
-1.11.2 and checked for license acceptance, first frame presented, and Starfish
-stats. Earlier rows below were collected with the preceding test wrapper; the
-renewal/transition/ClearKey rows were re-verified on the rebuilt runtime.
+production `atlvdec` built from the branch, and the real slimvine provider
+with no `ATLVDEC_TEST_DRM` injection. These rows were collected with the
+combined provider plugin before the repository was split into
+`slimvine-wv.so` and `slimvine-pr.so`; the split artifacts are built and
+verified at the armel ABI/build level by `docs/build.md` and should be added
+to this matrix when deployed to a TV. Each sample was started through Media3
+Demo 1.11.2 and checked for license acceptance, first frame presented, and
+Starfish stats. Earlier rows below were collected with the preceding test
+wrapper; the renewal/transition/ClearKey rows were re-verified on the
+rebuilt runtime.
 
 ## Widevine / encryptions and codecs
 
@@ -18,7 +23,7 @@ renewal/transition/ClearKey rows were re-verified on the rebuilt runtime.
 | MP4 H.265 HD / UHD (cenc) | HEVC 1080p and 4K play |
 | 60fps DASH H.264 HD / 4K (cenc) | Both play at 60 fps |
 | MP4 H.264 HD / UHD (cbcs) | Rejected before playback as unplayable by this device; webOS 4 Widevine v8 does not support cbcs |
-| WebM VP9 HD (cenc, full/sub-sample) | **Fixed and verified**: after the WebOS-ATL Vorbis Xiph-extradata fix (patch 1795 synthesizes `[0x02, lacing(id), 0, id, setup]` from `csd-0`/`csd-1`), both Clear DASH (VP9+Vorbis) and Widevine DASH (VP9+Vorbis) play: first frame presented, audio decodes, and Widevine reaches 48 FRAMEREADY/10 s with 0 errors |
+| WebM VP9 HD (cenc, full/sub-sample) | **Fixed and verified**: after the WebOS-ATL Vorbis Xiph-extradata fix (patch `1925-vorbis-xiph-extradata.patch` synthesizes `[0x02, lacing(id), 0, id, setup]` from `csd-0`/`csd-1`), both Clear DASH (VP9+Vorbis) and Widevine DASH (VP9+Vorbis) play: first frame presented, audio decodes, and Widevine reaches 47-48 FRAMEREADY/10 s with 0 errors |
 | MP4 WebM-init AV1 SD (cenc, L1) | WebM init type fixed (`mime=video/webm` -> CDM `webm`); license accepted, but no AV1 decoder on this TV (`none playable`). LG 65SM9010PLA (2019 NanoCell, Alpha 7 Gen2, webOS 4.5) has no AV1 hardware decode (LG lists AV1 only from webOS 5.0 / 2020 UHD models); ATL ships `libdav1d` but intentionally does not advertise software AV1 |
 | DASH AV1 HD (cenc, L3) | License accepted, no AV1 video decoder (`none playable`) |
 
@@ -62,5 +67,5 @@ The earlier `Secure -> Clear -> Secure` short run already showed the secure -> c
   (provider active, license accepted). The full manager IPK was not redeployed
   for that CPU-mode test.
 - ClearKey on TV: tested with Shaka Angel One ClearKey DASH (with a locally built Media3 demo sample). Key request/license/decrypt (H.264 video + Opus audio) and resolution switch worked after fixing `AtlMediaCodecCrypto` to trim CryptoInfo subsample sizes to the actual input-buffer limit (Media3 WebM counts the 4-byte supplemental sample-size prefix for encrypted Opus; the input buffer is 4 bytes shorter -> `BufferUnderflowException` at ~11 s). `runtime-build/tests/clearkey-test.sh` host tests still cover ClearKey units.
-- The TV tests initially used the rebuilt runtime files through the `/tmp/slimv/atl` override overlay and a replaced test wrapper `bin/run`; the full manager IPK was then rebuilt from PR #1 (`v0.2.263`, runtime `atl32-vorbisfix-52504726342.sqfs`), installed on the TV, and verified without any overlay: manager plugin discovery wrote `run/drm/active.conf` with `ENV_ATL_DRM_PROVIDER=.../run/drm/slimvine/libslimvine.so`, and the stock manager launcher played Widevine L1, PlayReady clear-output, and Clear/Widevine VP9+Vorbis samples with 47-48 FRAMEREADY/10 s and no DRM errors.
+- The TV tests initially used the rebuilt runtime files through the `/tmp/slimv/atl` override overlay and a replaced test wrapper `bin/run`; the full manager IPK was then rebuilt from PR #1 (`v0.2.263`, runtime `atl32-vorbisfix-52504726342.sqfs`), installed on the TV, and verified without any overlay: manager plugin discovery wrote `run/drm/active.conf` with `ENV_ATL_DRM_PROVIDER=.../run/drm/slimvine/libslimvine.so` (the historical combined plugin path), and the stock manager launcher played Widevine L1, PlayReady clear-output, and Clear/Widevine VP9+Vorbis samples with 47-48 FRAMEREADY/10 s and no DRM errors. The repository now builds the split `slimvine-wv.so` / `slimvine-pr.so` plugins instead of the combined `libslimvine.so`; migration is documented in `docs/provider.md` and `docs/integration.md`.
 - TV screensaver/standby and a TV reboot cleared `/tmp` during the final manager deployment; the installed manager and plugin under `/media/developer` survived and all final manager-launcher tests ran from the new manager runtime with no `/tmp` overlay.

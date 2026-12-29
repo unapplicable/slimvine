@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  armel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build armel plugins and probes
+        run: |
+          mkdir -p dist
+          sh native/build.sh "$PWD/dist"
+      - name: Verify artifacts
+        run: |
+          test -s dist/slimvine-wv/slimvine-wv.so
+          test -s dist/slimvine-wv/slimvine-wv-probe
+          test -s dist/slimvine-wv/manifest.json
+          test -s dist/slimvine-pr/slimvine-pr.so
+          test -s dist/slimvine-pr/slimvine-pr-probe
+          test -s dist/slimvine-pr/manifest.json
+          ls -l dist/slimvine-wv dist/slimvine-pr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slimvine-armel
+          path: |
+            dist/slimvine-wv/
+            dist/slimvine-pr/

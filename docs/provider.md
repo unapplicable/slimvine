@@ -1,79 +1,152 @@
-# slimvine WebOS-ATL provider
+# slimvine WebOS-ATL providers
 
-The provider implements WebOS-ATL's `atl_drm_provider.h` C ABI (`native/include/atl_drm_provider.h`,
-copied from WebOS-ATL `native/drm/atl_drm_provider.h`). It replaces the earlier prototype's
-patched-`MediaDrm` JNI approach.
+slimvine supplies two independent WebOS-ATL DRM provider plugins:
 
-## Files
+| Plugin | Shared object | Probe | UUID / key system |
+|---|---|---|---|
+| Widevine | `slimvine-wv.so` | `slimvine-wv-probe` | `edef8ba9-79d6-4ace-a3c8-27dcd51d21ed` / `com.widevine.alpha` |
+| PlayReady | `slimvine-pr.so` | `slimvine-pr-probe` | `9a04f079-9840-4286-ab92-e65be0885f95` / `com.microsoft.playready` |
 
-- `native/src/slimvine_provider.cpp` — `atl_drm_provider_get()` and the provider operations
-  (probe, create/destroy, session open/close, key request/response, key status, decrypt, free).
-  Wraps the webOS CDM host in `cdm.cpp` for Widevine (UUID `edef8ba9-...`) and PlayReady (UUID
-  `9a04f079-...`, via the TV's Chromium CDM v7 `libplayreadycdmadapter.so`).
-- `native/src/slimvine_probe.c` — isolated probe executable used by the WebOS-ATL manager plugin
-  loader; exits 0 only when the provider loads, implements the ABI and reports a usable Widevine CDM.
-- `native/build-provider.sh` — builds armel softfp `libslimvine.so` (static libstdc++, glibc <= 2.24
-  compatible) and `slimvine-probe`.
+Both implement WebOS-ATL's `atl_drm_provider.h` C ABI (`native/include/atl_drm_provider.h`,
+the contract pinned from WebOS-ATL). The previous single `libslimvine.so`
+bundle is replaced by these two shared objects; each source tree contains
+only its own backend and the common runtime. The legacy JNI prototype
+library is separate and is now named `libslimvine-jni.so`.
 
-Capabilities reported for Widevine:
-
-- provider `slimvine`, UUID `edef8ba9-79d6-4ace-a3c8-27dcd51d21ed`
-- max security level `5` (`SECURITY_LEVEL_HW_SECURE_ALL`, `"L1"`)
-- `drmType = WIDEVINE_MODULAR`, `svpVersion = 30` on webOS 4 Widevine v8
-- flags `ATL_DRM_CAP_SECURE_PIPELINE`; videos return secure-pipeline samples (SVP metadata
-  appended by the CDM), audio returns clear samples.
-- PlayReady: UUID `9a04f079-9840-4286-ab92-e65be0885f95`, CDM interface v7 adapter, same
-  `libslimvine.so`; reports `L1` but **no** secure-pipeline flag and returns clear video/audio
-  samples (decrypted in the app through `PlayReadyKeySession`). PlayReady's SVP metadata embeds a
-  `DRM_DECRYPT_CONTEXT` pointer valid only in the app process, so the TV pipeline's PlayReady
-  decryptor plugin in `atlvdec` cannot clone it across processes; clear output plays through the
-  normal hardware decoder instead.
-- `ATL_DRM_STORAGE_DIR` (set per-app by the manager launcher) is used for CDM files; falls back
-  to `SLIMVINE_CDM_DIR` or `/tmp/slimvine-cdm` for standalone tools.
-- License renewal: CDM `OnSessionMessage` type 1 (renewal request) is delivered through the
-  optional ABI-1 `set_event_callback_fn` as `ATL_DRM_EVENT_KEY_REQUIRED` (Android value 2)
-  for the matching Android session. A subsequent `get_key_request_fn` on that existing
-  session returns the stored CDM renewal message and reports `ATL_DRM_REQUEST_RENEWAL` via
-  `last_key_request_type_fn`; `provide_key_response_fn` passes the response to
-  `cdm_update_session` (`UpdateSession`). Repeated 20 s licence renewals were verified on the
-  TV past 50 s of continuous Widevine L1 playback.
-
-## Plugin bundle
-
-For the manager to enable it, install under the manager's writable `run/drm/slimvine/`:
+## Source structure
 
 ```
-manifest.json:
-  {"name":"slimvine","arch":"arm","abi":1,
-   "entry":"libslimvine.so","probe":"slimvine-probe","priority":10}
-libslimvine.so
-slimvine-probe
+native/
+  include/atl_drm_provider.h      C ABI contract
+  common/
+    cdm_abi.h                     webOS CDM interface declarations
+    cdm_library.{h,cpp}           dlopen/dlsym loader and per-process fit state
+    cdm_runtime.{h,cpp}           host callbacks, promises, sessions, files, decrypt
+    provider_core.{h,cpp}         generic atl_drm_provider implementation
+    probe.c                       isolated probe compiled per plugin
+    log.{h,c}                     timestamped stderr logging
+  widevine/
+    widevine_backend.cpp          Widevine library selection, v8 validation, adapter,
+                                  capabilities descriptor
+  playready/
+    playready_backend.cpp         PlayReady v7 adapter and capabilities descriptor
+  legacy/slimvine_jni.cpp         old JNI prototype bridge
+  release/slimvine-{wv,pr}/manifest.json
+  Makefile, build.sh, scripts/
+  atlvdec/                        historical test-pipeline sources
 ```
 
-The manager runs `slimvine-probe libslimvine.so` and writes `run/drm/active.conf` when it exits 0.
-Apps then receive `ATL_DRM_PROVIDER=<path>/libslimvine.so`; ATL itself probes the provider again
-and requires matching `atlvdec` DRM capabilities (`hwcaps.json` `drm` object) before advertising L1.
+Each plugin links `common/*` plus exactly one backend translation unit. The
+backend defines `slimvine_provider_descriptor()`; `provider_core.cpp` maps
+that descriptor into the provider ABI. There is no Widevine code in
+`slimvine-pr.so` and no PlayReady code in `slimvine-wv.so`. Both expose the
+same C entry point:
 
-## TV verification (2026-12-29)
+```c
+const atl_drm_provider *atl_drm_provider_get(uint32_t abi_version);
+```
 
-On the LG 65SM9010PLA with the WebOS-ATL `feature/drm-provider-cutout` runtime changes applied and
-the Media3 Demo App:
+Probe binaries load one shared object with `RTLD_NOW | RTLD_LOCAL`, call
+`atl_drm_provider_get`, and call `probe_fn` with their own UUID only. A probe
+exit of 0 means the specific backend's TV library is present and the provider
+reports a usable device. Probes are side-effect free: they check readability
+and capabilities without creating a CDM instance.
 
-- `slimvine-probe` on TV: `provider=slimvine level=L1 max=5 drm=WIDEVINE_MODULAR svp=30` (rc=0).
-- `atlvdec` caps reported: `"drm":{"securePipeline":true,"types":["WIDEVINE_MODULAR","PLAYREADY"],"svpVersion":30}`.
-- Media3 `Widevine DASH (policy tests) / HW secure all (L1)`:
-  - `ATL: DRM: provider slimvine active for edef8ba9-... (L1, secure pipeline WIDEVINE_MODULAR/30)`
-  - 2048-byte key request, Widevine test license accepted (1765 bytes), 8 usable keys.
-  - Starfish Load contained `"drm":{"type":"WIDEVINE_MODULAR"}` and
-    `option.externalStreamingInfo.svpVersion:30` (matching Kodi/tvfrontend; keeping `svpVersion` at
-    `option` level let the secure pipeline stall after about 150 s) and `provider` set to the app id;
-    it presented the first frame and played continuously past 5 minutes.
-  - Audio feeds ran with 0 errors; adaptive 320x142 -> 854x380 -> 1280x570 -> 1920x856 switches
-    worked without the earlier Media3 input-buffer error.
-- Media3 `SmoothStreaming / Super speed (MP4, H264, PlayReady)`: the provider creates a CDM_7
-  PlayReady session, fetches a 1248-byte licence from `playready.directtaps.net`, decrypts H.264 +
-  AAC in the app to clear samples (PlayReady metadata is not sent through SVP), and the TV hardware
-  decoder presents frames and resolution switches 368x208 -> 1280x720 with 48 FRAMEREADY/10 s.
-- ClearKey software tests (`runtime-build/tests/clearkey-test.sh`) still pass on the WebOS-ATL branch.
+## ABI operations
 
-See [`docs/test-matrix.md`](test-matrix.md) for the 2026-12-29 TV sample matrix and known gaps.
+- `probe_fn` rejects UUIDs not owned by that provider, fills `atl_drm_caps`
+  from the descriptor and backend (`WIDEVINE_MODULAR` + secure-pipeline flag,
+  or `PLAYREADY` + clear output), and reports L1/max 5 as the adapter
+  capability.
+- `create_fn` opens a common CDM runtime and creates the ProviderState event
+  mapping. `destroy_fn` closes sessions and destroys the module.
+- `open_session_fn` reserves the Android MediaDrm session ID.
+- `get_key_request_fn` creates a CDM session on the first request, or returns
+  the stored CDM renewal message for an existing session. It maps mime types
+  containing `webm` to WebM init data and everything else to CENC.
+- `provide_key_response_fn` calls `UpdateSession`.
+- `set_event_callback_fn` receives `ATL_DRM_EVENT_KEY_REQUIRED` for CDM
+  message type 1 (renewal), translated to the Android session ID.
+- `last_key_request_type_fn` reports initial vs renewal for the session.
+- `decrypt_fn` maps CryptoInfo fields and subsamples into the common sample
+  descriptor, calls the CDM backend, frees/returns provider-owned output and
+  reports the output mode (`SECURE_PIPELINE` for Widevine video, `CLEAR` for
+  PlayReady and all audio).
+- `free_bytes_fn` releases provider output buffers.
+
+`query_key_status_fn` currently returns indefinite remaining durations and
+`remove_keys_fn` forwards session removal to the CDM runtime. The shared
+provider core is identical for both plugins except for descriptor metadata
+and backend calls.
+
+## Storage and environment
+
+- `ATL_DRM_STORAGE_DIR` is set per app by the WebOS-ATL manager launcher;
+  `SLIMVINE_CDM_DIR` is used by standalone tools/tests; otherwise
+  `/tmp/slimvine-cdm` is used.
+- Per-key-system files live under `<storage>/<key_system>/`.
+- PlayReady stores its HDS under `$HOME/.mediadrm/playready`, creating a
+  writable private home under `<storage>/home` if needed.
+- `SLIMVINE_DEBUG_DECRYPT=1` enables decrypt call diagnostics.
+
+## Plugin bundles and deployment
+
+Builds produce ready-to-install directories:
+
+```
+slimvine-wv/
+  manifest.json
+  slimvine-wv.so
+  slimvine-wv-probe
+slimvine-pr/
+  manifest.json
+  slimvine-pr.so
+  slimvine-pr-probe
+```
+
+Manifest contents:
+
+```json
+{"name":"slimvine-wv","arch":"arm","abi":1,"entry":"slimvine-wv.so","probe":"slimvine-wv-probe","priority":10}
+{"name":"slimvine-pr","arch":"arm","abi":1,"entry":"slimvine-pr.so","probe":"slimvine-pr-probe","priority":9}
+```
+
+Install each bundle as its own directory under the manager's writable plugin
+root, e.g.:
+
+```
+/media/developer/apps/usr/palm/applications/io.github.sarahahzub.webosatl/run/drm/slimvine-wv/
+/media/developer/apps/usr/palm/applications/io.github.sarahahzub.webosatl/run/drm/slimvine-pr/
+```
+
+For each enabled plugin the manager runs its probe against the entry shared
+object and writes an `ENV_ATL_DRM_PROVIDER=...` line in `run/drm/active.conf`.
+The ABI supports multiple provider paths separated by `:`; ATL selects a
+provider per UUID/session based on capabilities and manifest priority.
+Clearkey stays built into ATL and is unaffected by either plugin being present
+or absent. A TV without the corresponding library or with a failed probe
+degrades to the built-in ClearKey/stub path; apps still launch.
+
+The historical combined binary was installed under `run/drm/slimvine/`.
+When replacing it with the split plugins, remove the old directory or replace
+it with the two plugin directories and regenerate `active.conf` through the
+manager plugin scan; do not keep both combined and split providers enabled for
+the same UUID.
+
+## Capability summary
+
+| | `slimvine-wv.so` | `slimvine-pr.so` |
+|---|---|---|
+| Key system | Widevine | PlayReady |
+| TV library | `libwidevine-wrapper.so` or `libwvcdm_shared.so` | `libplayreadycdmadapter.so` |
+| CDM interface | 11/10, or validated v8 | v7 |
+| DRM type | `WIDEVINE_MODULAR` | `PLAYREADY` |
+| SVP version | 30 (v8) / 40 (newer) | 30 reported |
+| Video output | secure pipeline (SVP metadata) | clear bytes |
+| Audio output | clear | clear |
+| Secure-pipeline flag | set | not set |
+| Priority | 10 | 9 |
+
+See `docs/widevine.md`, `docs/playready.md`, `docs/cdm-abi.md`,
+`docs/integration.md`, `docs/build.md` and `docs/test-matrix.md` for the
+backend, interface, integration, build and historical TV verification details.
