@@ -112,6 +112,27 @@ typedef struct atl_drm_decrypt_result {
 
 typedef void (*atl_drm_log_fn)(void *user, const char *msg);
 
+/* Asynchronous session events, matching android.media.MediaDrm.EVENT_* values. Events may be
+ * delivered on any provider thread; the provider guarantees the session id remains owned by
+ * the callback only for the duration of the call. */
+enum {
+	ATL_DRM_EVENT_PROVISION_REQUIRED = 1,
+	ATL_DRM_EVENT_KEY_REQUIRED = 2,
+	ATL_DRM_EVENT_KEY_EXPIRED = 3,
+	ATL_DRM_EVENT_VENDOR_DEFINED = 4,
+	ATL_DRM_EVENT_SESSION_RECLAIMED = 5,
+};
+typedef void (*atl_drm_event_fn)(void *user, int32_t event, const uint8_t *sid, size_t sid_len);
+
+/* KeyRequest request types (android.media.MediaDrm.KeyRequest.REQUEST_TYPE_*). */
+enum {
+	ATL_DRM_REQUEST_INITIAL = 0,
+	ATL_DRM_REQUEST_RENEWAL = 1,
+	ATL_DRM_REQUEST_RELEASE = 2,
+	ATL_DRM_REQUEST_NONE = 3,
+	ATL_DRM_REQUEST_UPDATE = 4,
+};
+
 typedef struct atl_drm_provider {
 	uint32_t struct_size;
 	uint32_t abi_version;
@@ -149,7 +170,17 @@ typedef struct atl_drm_provider {
 
 	void (*free_bytes_fn)(void *instance, void *ptr);
 	void (*set_log_fn)(void *instance, atl_drm_log_fn fn, void *user);
+
+	/* Optional trailing ABI-1 entry points (present when struct_size covers them).
+	 * set_event_callback_fn registers a listener for asynchronous key-status/expiry/license
+	 * renewal events; pass NULL to unregister. last_key_request_type_fn returns the
+	 * ATL_DRM_REQUEST_* type of the most recent get_key_request_fn result for this session. */
+	void (*set_event_callback_fn)(void *instance, atl_drm_event_fn fn, void *user);
+	int (*last_key_request_type_fn)(void *instance, const uint8_t *sid, size_t sid_len);
 } atl_drm_provider;
+
+/* Size of the original ABI-1 provider struct without the trailing optional entry points. */
+#define ATL_DRM_PROVIDER_V1_SIZE offsetof(atl_drm_provider, set_event_callback_fn)
 
 /* Entry point exported by the provider shared library. Returns NULL if the requested ABI
  * is not supported. */

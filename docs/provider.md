@@ -23,6 +23,13 @@ Capabilities reported for Widevine:
   appended by the CDM), audio returns clear samples.
 - `ATL_DRM_STORAGE_DIR` (set per-app by the manager launcher) is used for CDM files; falls back
   to `SLIMVINE_CDM_DIR` or `/tmp/slimvine-cdm` for standalone tools.
+- License renewal: CDM `OnSessionMessage` type 1 (renewal request) is delivered through the
+  optional ABI-1 `set_event_callback_fn` as `ATL_DRM_EVENT_KEY_REQUIRED` (Android value 2)
+  for the matching Android session. A subsequent `get_key_request_fn` on that existing
+  session returns the stored CDM renewal message and reports `ATL_DRM_REQUEST_RENEWAL` via
+  `last_key_request_type_fn`; `provide_key_response_fn` passes the response to
+  `cdm_update_session` (`UpdateSession`). Repeated 20 s licence renewals were verified on the
+  TV past 50 s of continuous Widevine L1 playback.
 
 ## Plugin bundle
 

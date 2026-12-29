@@ -25,11 +25,15 @@ struct Instance {
     tvf_cdm *cdm = nullptr;
     std::mutex sessions_mu;
     std::map<std::string, std::string> sessions; /* Android sid bytes -> CDM sid */
+    std::map<std::string, int> request_types;    /* Android sid bytes -> ATL_DRM_REQUEST_* */
     std::mutex msg_mu;
     std::vector<uint8_t> message;
     std::string message_sid;
     int message_type = -1;
-    bool has_usable = false;
+    std::mutex event_mu;
+    atl_drm_event_fn event_fn = nullptr;
+    void *event_user = nullptr;
+    std::atomic<bool> has_usable{false};
 };
 
 void set_err(char *err, size_t errn, const char *msg) {
@@ -38,11 +42,39 @@ void set_err(char *err, size_t errn, const char *msg) {
 
 void on_message(void *u, const char *sid, int type, const uint8_t *msg, uint32_t len) {
     Instance *in = (Instance *) u;
-    std::lock_guard<std::mutex> l(in->msg_mu);
-    in->message.assign(msg, msg + len);
-    in->message_sid = sid ? sid : "";
-    in->message_type = type;
-    fprintf(stderr, "SLIMVINE: cdm message sid=%s type=%d len=%u\n", sid ? sid : "", type, len);
+    std::string cdm_sid = sid ? sid : "";
+    {
+        std::lock_guard<std::mutex> l(in->msg_mu);
+        in->message.assign(msg, msg + len);
+        in->message_sid = cdm_sid;
+        in->message_type = type;
+    }
+    fprintf(stderr, "SLIMVINE: cdm message sid=%s type=%d len=%u\n", cdm_sid.c_str(), type, len);
+    if (type != 1) return; /* type 1 = license renewal request */
+    /* The CDM's session id is internal; find the Android MediaDrm session that owns it. */
+    std::string android_sid;
+    {
+        std::lock_guard<std::mutex> l(in->sessions_mu);
+        for (const auto &kv : in->sessions) {
+            if (kv.second == cdm_sid) {
+                android_sid = kv.first;
+                break;
+            }
+        }
+    }
+    if (android_sid.empty()) return;
+    atl_drm_event_fn fn = nullptr;
+    void *user = nullptr;
+    {
+        std::lock_guard<std::mutex> l(in->event_mu);
+        fn = in->event_fn;
+        user = in->event_user;
+    }
+    if (fn) {
+        fprintf(stderr, "SLIMVINE: signaling key renewal for cdm=%s android=%zu bytes\n", cdm_sid.c_str(),
+                android_sid.size());
+        fn(user, ATL_DRM_EVENT_KEY_REQUIRED, (const uint8_t *) android_sid.data(), android_sid.size());
+    }
 }
 
 void on_keys(void *u, const char *sid, const cdm_key *keys, int n) {
@@ -61,7 +93,7 @@ void on_keys(void *u, const char *sid, const cdm_key *keys, int n) {
             log += std::to_string(keys[i].status);
         }
     }
-    in->has_usable = usable;
+    in->has_usable.store(usable);
     fprintf(stderr, "SLIMVINE: cdm keys sid=%s n=%d usable=%d [%s]\n", sid ? sid : "", n, usable ? 1 : 0, log.c_str());
 }
 
@@ -145,6 +177,7 @@ void close_session_fn(void *inst, const uint8_t *sid, size_t sid_len) {
         if (it == in->sessions.end()) return;
         cdm_sid = it->second;
         in->sessions.erase(it);
+        in->request_types.erase(k);
     }
     if (!cdm_sid.empty() && in->cdm) {
         char e[256] = "";
@@ -155,7 +188,6 @@ void close_session_fn(void *inst, const uint8_t *sid, size_t sid_len) {
 int get_key_request_fn(void *inst, const uint8_t *sid, size_t sid_len, const uint8_t *init, size_t init_len,
                        const char *mime_type, int key_type, const char *const *optional_params,
                        char *err, size_t errn, uint8_t **out, size_t *out_len) {
-    (void) mime_type;
     (void) optional_params;
     Instance *in = (Instance *) inst;
     if (out) *out = nullptr;
@@ -165,10 +197,46 @@ int get_key_request_fn(void *inst, const uint8_t *sid, size_t sid_len, const uin
         return ATL_DRM_ERR_INVALID;
     }
     std::string k = sid_key(sid, sid_len);
+
+    /* Existing session: the only expected request is the renewal the CDM announced with message type 1. */
+    std::string existing_cdm;
     {
         std::lock_guard<std::mutex> l(in->sessions_mu);
-        if (in->sessions.find(k) == in->sessions.end()) in->sessions[k] = "";
+        auto it = in->sessions.find(k);
+        if (it != in->sessions.end()) existing_cdm = it->second;
     }
+    if (!existing_cdm.empty()) {
+        std::vector<uint8_t> msg;
+        bool renewal = false;
+        {
+            std::lock_guard<std::mutex> l(in->msg_mu);
+            if (in->message_type == 1 && in->message_sid == existing_cdm && !in->message.empty()) {
+                msg = in->message;
+                in->message.clear();
+                in->message_type = -1;
+                renewal = true;
+            }
+        }
+        if (!renewal) {
+            set_err(err, errn, "slimvine: no pending renewal for session");
+            return ATL_DRM_ERR_INVALID;
+        }
+        {
+            std::lock_guard<std::mutex> l(in->sessions_mu);
+            in->request_types[k] = ATL_DRM_REQUEST_RENEWAL;
+        }
+        uint8_t *p = (uint8_t *) malloc(msg.size());
+        if (!p) {
+            set_err(err, errn, "out of memory");
+            return ATL_DRM_ERR_INTERNAL;
+        }
+        memcpy(p, msg.data(), msg.size());
+        if (out) *out = p;
+        if (out_len) *out_len = msg.size();
+        fprintf(stderr, "SLIMVINE: renewal key request cdm=%s request=%zu bytes\n", existing_cdm.c_str(), msg.size());
+        return 0;
+    }
+
     {
         std::lock_guard<std::mutex> l(in->msg_mu);
         in->message.clear();
@@ -193,6 +261,7 @@ int get_key_request_fn(void *inst, const uint8_t *sid, size_t sid_len, const uin
     {
         std::lock_guard<std::mutex> l(in->sessions_mu);
         in->sessions[k] = cdm_sid;
+        in->request_types[k] = ATL_DRM_REQUEST_INITIAL;
     }
     fprintf(stderr, "SLIMVINE: CDM session %s\n", cdm_sid);
     std::vector<uint8_t> msg;
@@ -241,8 +310,24 @@ int provide_key_response_fn(void *inst, const uint8_t *sid, size_t sid_len, cons
         fprintf(stderr, "SLIMVINE: update_session failed: %s\n", e[0] ? e : "?");
         return ATL_DRM_ERR_INTERNAL;
     }
-    fprintf(stderr, "SLIMVINE: license accepted for %s, usable=%d\n", cdm_sid.c_str(), in->has_usable ? 1 : 0);
+    fprintf(stderr, "SLIMVINE: license accepted for %s, usable=%d\n", cdm_sid.c_str(), in->has_usable.load() ? 1 : 0);
     return 0;
+}
+
+void set_event_callback_fn(void *inst, atl_drm_event_fn fn, void *user) {
+    Instance *in = (Instance *) inst;
+    if (!in) return;
+    std::lock_guard<std::mutex> l(in->event_mu);
+    in->event_fn = fn;
+    in->event_user = user;
+}
+
+int last_key_request_type_fn(void *inst, const uint8_t *sid, size_t sid_len) {
+    Instance *in = (Instance *) inst;
+    if (!in || !sid || sid_len == 0) return ATL_DRM_REQUEST_INITIAL;
+    std::lock_guard<std::mutex> l(in->sessions_mu);
+    auto it = in->request_types.find(sid_key(sid, sid_len));
+    return it == in->request_types.end() ? ATL_DRM_REQUEST_INITIAL : it->second;
 }
 
 int query_key_status_fn(void *inst, const uint8_t *sid, size_t sid_len, char *out, size_t out_n,
@@ -400,6 +485,8 @@ const atl_drm_provider provider = {
     decrypt_fn,
     free_bytes_fn,
     set_log_fn,
+    set_event_callback_fn,
+    last_key_request_type_fn,
 };
 
 } // namespace
