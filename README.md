@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" width="220" alt="slimvine logo">
+</p>
+
 # slimvine
 
 Research and implementation project for Widevine L1 support in Android Translation Layer (ATL) WebOS apps on LG webOS TV.
@@ -10,9 +14,11 @@ Widevine L1 playback prototype works on the target TV with AndroidX Media3 Demo 
 Widevine CDM (Chromium CDM v8, secure video path) is bridged into ATL's `MediaDrm`/`MediaCodec` and
 samples are fed through `atlvdec`/Starfish with `WIDEVINE_MODULAR` + `svpVersion=30`.
 
-See `docs/prototype.md` for architecture, TV deployment steps and known limitations.
+- `docs/design.md` — integration design between WebOS-ATL and slimvine: Java/native cut-out layers,
+  provider ABI, multi-backend selection, ClearKey coexistence, cross-TV safety and packaging.
+- `docs/prototype.md` — prototype architecture, TV deployment steps, expected logs and known limitations.
 
-Build:
+## Build
 
 ```sh
 native/build-jni.sh          # armel libslimvine.so
