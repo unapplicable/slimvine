@@ -18,7 +18,7 @@ renewal/transition/ClearKey rows were re-verified on the rebuilt runtime.
 | MP4 H.265 HD / UHD (cenc) | HEVC 1080p and 4K play |
 | 60fps DASH H.264 HD / 4K (cenc) | Both play at 60 fps |
 | MP4 H.264 HD / UHD (cbcs) | Rejected before playback as unplayable by this device; webOS 4 Widevine v8 does not support cbcs |
-| WebM VP9 HD (cenc, full/sub-sample) | **Fixed and verified**: after the WebOS-ATL Vorbis Xiph-extradata fix (patch 1800 synthesizes `[0x02, lacing(id), 0, id, setup]` from `csd-0`/`csd-1`), both Clear DASH (VP9+Vorbis) and Widevine DASH (VP9+Vorbis) play: first frame presented, audio decodes, and Widevine reaches 48 FRAMEREADY/10 s with 0 errors |
+| WebM VP9 HD (cenc, full/sub-sample) | **Fixed and verified**: after the WebOS-ATL Vorbis Xiph-extradata fix (patch 1795 synthesizes `[0x02, lacing(id), 0, id, setup]` from `csd-0`/`csd-1`), both Clear DASH (VP9+Vorbis) and Widevine DASH (VP9+Vorbis) play: first frame presented, audio decodes, and Widevine reaches 48 FRAMEREADY/10 s with 0 errors |
 | MP4 WebM-init AV1 SD (cenc, L1) | WebM init type fixed (`mime=video/webm` -> CDM `webm`); license accepted, but no AV1 decoder on this TV (`none playable`). LG 65SM9010PLA (2019 NanoCell, Alpha 7 Gen2, webOS 4.5) has no AV1 hardware decode (LG lists AV1 only from webOS 5.0 / 2020 UHD models); ATL ships `libdav1d` but intentionally does not advertise software AV1 |
 | DASH AV1 HD (cenc, L3) | License accepted, no AV1 video decoder (`none playable`) |
 
