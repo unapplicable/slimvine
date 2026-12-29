@@ -14,6 +14,7 @@ Widevine L1 playback prototype works on the target TV with AndroidX Media3 Demo 
 Widevine CDM (Chromium CDM v8, secure video path) is bridged into ATL's `MediaDrm`/`MediaCodec` and
 samples are fed through `atlvdec`/Starfish with `WIDEVINE_MODULAR` + `svpVersion=30`.
 
+- `docs/provider.md` — slimvine provider ABI implementation, plugin bundle and TV result.
 - `docs/design.md` — integration design between WebOS-ATL and slimvine: Java/native cut-out layers,
   provider ABI, multi-backend selection, ClearKey coexistence, cross-TV safety and packaging.
 - `docs/prototype.md` — prototype architecture, TV deployment steps, expected logs and known limitations.
@@ -21,7 +22,14 @@ samples are fed through `atlvdec`/Starfish with `WIDEVINE_MODULAR` + `svpVersion
 ## Build
 
 ```sh
-native/build-jni.sh          # armel libslimvine.so
-native/build-atlvdec.sh      # patched armel atlvdec
-python3 scripts/build_api_impl.py  # patched api-impl.jar
+native/build-provider.sh     # armel libslimvine.so + slimvine-probe (WebOS-ATL atl_drm_provider ABI)
+```
+
+Legacy prototype artifacts (patched `api-impl.jar` / JNI bridge) from `docs/prototype.md` are kept for
+history:
+
+```sh
+native/build-jni.sh          # old JNI prototype libslimvine.so
+native/build-atlvdec.sh      # patched armel atlvdec with SLIMVINE_WIDEVINE env
+python3 scripts/build_api_impl.py  # old patched api-impl.jar
 ```

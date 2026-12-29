@@ -46,7 +46,8 @@ extern "C" {
 #include <vector>
 
 static const char *cdm_dir(void) {
-    const char *env = getenv("SLIMVINE_CDM_DIR");
+    const char *env = getenv("ATL_DRM_STORAGE_DIR");
+    if (!env || !*env) env = getenv("SLIMVINE_CDM_DIR");
     return env && *env ? env : "/tmp/slimvine-cdm";
 }
 
