@@ -58,6 +58,8 @@ typedef struct {
 
 /* Library for the key system present; no longer once it turned out not to fit (cdm_open) */
 int cdm_supported(const char *key_system);
+/* 1 if decrypt(video) returns secure-pipeline SVP metadata; 0 means clear bytes. */
+int cdm_secure_video(const char *key_system);
 /* The pipeline's option.drm.type ("WIDEVINE_MODULAR", "PLAYREADY"), NULL = unknown */
 const char *cdm_drm_type(const char *key_system);
 /* The pipeline's svpVersion, the format of the metadata that Decrypt() appends:

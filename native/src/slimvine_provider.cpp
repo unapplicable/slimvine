@@ -18,11 +18,9 @@
 
 namespace {
 
-const char *kWidevineUuid = "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed";
-const char *kKeySystem = "com.widevine.alpha";
-
 struct Instance {
     tvf_cdm *cdm = nullptr;
+    std::string key_system;
     std::mutex sessions_mu;
     std::map<std::string, std::string> sessions; /* Android sid bytes -> CDM sid */
     std::map<std::string, int> request_types;    /* Android sid bytes -> ATL_DRM_REQUEST_* */
@@ -109,43 +107,50 @@ std::string sid_key(const uint8_t *sid, size_t n) {
 /* ---- provider ABI ---- */
 
 int probe_fn(const char *uuid, atl_drm_caps *caps) {
-    if (!uuid || !caps || strcasecmp(uuid, kWidevineUuid) != 0) return ATL_DRM_ERR_UNSUPPORTED;
-    if (!cdm_supported(kKeySystem)) return ATL_DRM_ERR_UNSUPPORTED;
+    if (!uuid || !caps) return ATL_DRM_ERR_UNSUPPORTED;
+    const char *ks = cdm_key_system_for_uuid(uuid);
+    if (!ks || !cdm_supported(ks)) return ATL_DRM_ERR_UNSUPPORTED;
     memset(caps, 0, sizeof(*caps));
     caps->struct_size = sizeof(*caps);
     caps->abi_version = ATL_DRM_ABI_VERSION;
     snprintf(caps->provider, sizeof(caps->provider), "slimvine");
-    snprintf(caps->uuid, sizeof(caps->uuid), "%s", kWidevineUuid);
+    snprintf(caps->uuid, sizeof(caps->uuid), "%s", uuid);
     caps->max_security_level = 5; /* MediaDrm.SECURITY_LEVEL_HW_SECURE_ALL */
     snprintf(caps->security_level, sizeof(caps->security_level), "L1");
-    snprintf(caps->vendor, sizeof(caps->vendor), "Google");
-    snprintf(caps->version, sizeof(caps->version), "14.0.0");
-    snprintf(caps->description, sizeof(caps->description), "slimvine webOS Widevine (TV CDM)");
+    bool pr = !strcmp(ks, "com.microsoft.playready") || !strcmp(ks, "com.microsoft.playready.recommendation");
+    snprintf(caps->vendor, sizeof(caps->vendor), "%s", pr ? "Microsoft" : "Google");
+    snprintf(caps->version, sizeof(caps->version), "%s", pr ? "1.0.0.0" : "14.0.0");
+    snprintf(caps->description, sizeof(caps->description), "slimvine webOS %s (TV CDM)",
+             pr ? "PlayReady" : "Widevine");
     snprintf(caps->algorithms, sizeof(caps->algorithms), "AESCTR");
-    snprintf(caps->system_id, sizeof(caps->system_id), "edef8ba979d64acea3c827dcd51d21ed");
+    snprintf(caps->system_id, sizeof(caps->system_id), "%s", pr ? "9a04f07998404286ab92e65be0885f95"
+                                                            : "edef8ba979d64acea3c827dcd51d21ed");
     memset(caps->device_unique_id, 0, sizeof(caps->device_unique_id));
     memcpy(caps->device_unique_id, "slimvine", 8);
     caps->device_unique_id_len = 32;
-    snprintf(caps->drm_type, sizeof(caps->drm_type), "%s", cdm_drm_type(kKeySystem));
-    caps->svp_version = cdm_svp_version(kKeySystem);
-    caps->flags = ATL_DRM_CAP_SECURE_PIPELINE;
-    caps->priority = 10;
+    const char *dt = cdm_drm_type(ks);
+    snprintf(caps->drm_type, sizeof(caps->drm_type), "%s", dt ? dt : "");
+    caps->svp_version = cdm_svp_version(ks);
+    caps->flags = cdm_secure_video(ks) ? ATL_DRM_CAP_SECURE_PIPELINE : 0;
+    caps->priority = pr ? 9 : 10;
     return 0;
 }
 
 void *create_fn(const char *uuid, char *err, size_t errn) {
-    if (!uuid || strcasecmp(uuid, kWidevineUuid) != 0) {
+    const char *ks = uuid ? cdm_key_system_for_uuid(uuid) : nullptr;
+    if (!ks || !cdm_supported(ks)) {
         set_err(err, errn, "slimvine: unsupported UUID");
         return nullptr;
     }
     Instance *in = new Instance();
+    in->key_system = ks;
     cdm_events ev = {on_message, on_keys, on_closed};
-    in->cdm = cdm_open(kKeySystem, &ev, in, err, errn ? errn : 1);
+    in->cdm = cdm_open(ks, &ev, in, err, errn ? errn : 1);
     if (!in->cdm) {
         delete in;
         return nullptr;
     }
-    fprintf(stderr, "SLIMVINE: provider active, svpVersion=%d\n", cdm_svp_version(kKeySystem));
+    fprintf(stderr, "SLIMVINE: provider active for %s, svpVersion=%d\n", ks, cdm_svp_version(ks));
     return in;
 }
 
@@ -454,9 +459,11 @@ int decrypt_fn(void *inst, const atl_drm_sample *sample, atl_drm_decrypt_result 
     }
     result->data = out;
     result->data_len = outn;
-    result->output_mode = sample->video ? ATL_DRM_OUTPUT_SECURE_PIPELINE : ATL_DRM_OUTPUT_CLEAR;
-    snprintf(result->drm_type, sizeof(result->drm_type), "%s", cdm_drm_type(kKeySystem));
-    result->svp_version = cdm_svp_version(kKeySystem);
+    result->output_mode = sample->video && cdm_secure_video(in->key_system.c_str()) ? ATL_DRM_OUTPUT_SECURE_PIPELINE
+                                                                                  : ATL_DRM_OUTPUT_CLEAR;
+    const char *dt = cdm_drm_type(in->key_system.c_str());
+    snprintf(result->drm_type, sizeof(result->drm_type), "%s", dt ? dt : "");
+    result->svp_version = cdm_svp_version(in->key_system.c_str());
     return 0;
 }
 

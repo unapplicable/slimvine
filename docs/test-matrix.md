@@ -18,7 +18,7 @@ renewal/transition/ClearKey rows were re-verified on the rebuilt runtime.
 | MP4 H.265 HD / UHD (cenc) | HEVC 1080p and 4K play |
 | 60fps DASH H.264 HD / 4K (cenc) | Both play at 60 fps |
 | MP4 H.264 HD / UHD (cbcs) | Rejected before playback as unplayable by this device; webOS 4 Widevine v8 does not support cbcs |
-| WebM VP9 HD (cenc, full/sub-sample) | **Video verified**: with a locally hosted audio-less VP9 MPD, both Clear and Widevine VP9 play on the TV's VP9 decoder/secure pipeline. The stock sample still fails because its Vorbis audio crashes ATL's `libavcodec` decoder (`Extradata corrupt`, SIGSEGV); this reproduces with Clear VP9 too and is unrelated to slimvine |
+| WebM VP9 HD (cenc, full/sub-sample) | **Fixed and verified**: after the WebOS-ATL Vorbis Xiph-extradata fix (patch 1800 synthesizes `[0x02, lacing(id), 0, id, setup]` from `csd-0`/`csd-1`), both Clear DASH (VP9+Vorbis) and Widevine DASH (VP9+Vorbis) play: first frame presented, audio decodes, and Widevine reaches 48 FRAMEREADY/10 s with 0 errors |
 | MP4 WebM-init AV1 SD (cenc, L1) | WebM init type fixed (`mime=video/webm` -> CDM `webm`); license accepted, but no AV1 decoder on this TV (`none playable`). LG 65SM9010PLA (2019 NanoCell, Alpha 7 Gen2, webOS 4.5) has no AV1 hardware decode (LG lists AV1 only from webOS 5.0 / 2020 UHD models); ATL ships `libdav1d` but intentionally does not advertise software AV1 |
 | DASH AV1 HD (cenc, L3) | License accepted, no AV1 video decoder (`none playable`) |
 
@@ -27,10 +27,10 @@ renewal/transition/ClearKey rows were re-verified on the rebuilt runtime.
 | Sample | Result |
 |---|---|
 | Clear DASH MP4 H.264/H.265 HD/UHD | Play |
-| Clear DASH WebM VP9 HD | Blocked by the same ATL Vorbis audio crash as above; the audio-less VP9 MPD plays (see above) |
+| Clear DASH WebM VP9 HD | Plays with the Vorbis extradata fix (VP9 + Vorbis, first frame presented, audio track plays) |
 | HLS Apple FMP4 advanced / TS | Play |
 | SmoothStreaming H.264 Clear | Plays |
-| SmoothStreaming H.264 PlayReady | Fails cleanly with stub (`no CDM - key requests unsupported`); no PlayReady backend |
+| SmoothStreaming H.264 PlayReady | **Plays** via slimvine PlayReady CDM v7 backend: license accepted (1248 bytes), H.264 + AAC decrypted to clear output in-app (no SVP metadata because its `DRM_DECRYPT_CONTEXT` pointer cannot cross to the `atlvdec` process), hardware decoder plays 368x208 -> 1280x720 with 48 FRAMEREADY/10 s, 0 errors. Secure PlayReady SVP output remains a follow-up |
 
 ## Widevine policy tests
 

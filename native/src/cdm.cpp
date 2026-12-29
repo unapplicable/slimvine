@@ -17,6 +17,7 @@
 
 #include "content_decryption_module.h"
 #include "content_decryption_module_8.h"
+#include "content_decryption_module_7.h"
 extern "C" {
 #include "log.h"
 }
@@ -86,7 +87,7 @@ Library g_widevine[] = {
     {"/usr/lib/libwidevine-wrapper.so", "InitializeCdmModule_10", 11},
     {"/usr/lib/libwvcdm_shared.so", "InitializeCdmModule", 8},
 };
-Library g_playready = {"/usr/lib/libplayreadycdm.so", "InitializeCdmModule_10", 11};
+Library g_playready = {"/usr/lib/libplayreadycdmadapter.so", "InitializeCdmModule", 7};
 std::mutex g_lib_lock;
 
 bool is_widevine(const char *ks) { return ks && !strcmp(ks, "com.widevine.alpha"); }
@@ -425,6 +426,7 @@ struct tvf_cdm {
     uint64_t new_sid_seq = 0;
     bool closed = false, init_done = false, init_ok = false;
     Tasks *tasks = nullptr;
+    void *host7 = nullptr; /* Host7Bridge* for the PlayReady CDM_7 adapter */
 };
 
 namespace {
@@ -438,6 +440,7 @@ void *get_host(int version, void *user) {
     if (version == cdm::Host_10::kVersion) return static_cast<cdm::Host_10 *>(&c->host);
     if (version == cdm::Host_11::kVersion) return static_cast<cdm::Host_11 *>(&c->host);
     if (version == cdm::Host_8::kVersion) return static_cast<cdm::Host_8 *>(&c->host);
+    if (version == 7) return c->host7;
     return nullptr;
 }
 
@@ -678,6 +681,199 @@ void Host::RequestStorageId(uint32_t version) {
     });
 }
 
+/* ---- PlayReady CDM interface 7 (LG libplayreadycdmadapter.so) ---- */
+
+class SimpleBuffer7 final : public cdm7::Buffer {
+public:
+    explicit SimpleBuffer7(uint32_t cap) : data_((uint8_t *) malloc(cap ? cap : 1)), cap_(data_ ? cap : 0) {}
+    void Destroy() override {
+        free(data_);
+        delete this;
+    }
+    uint32_t Capacity() const override { return cap_; }
+    uint8_t *Data() override { return data_; }
+    void SetSize(uint32_t s) override { size_ = s <= cap_ ? s : cap_; }
+    uint32_t Size() const override { return size_; }
+
+private:
+    ~SimpleBuffer7() override {}
+    uint8_t *data_;
+    uint32_t cap_, size_ = 0;
+};
+
+class CdmBuffer7 final : public cdm::Buffer {
+public:
+    explicit CdmBuffer7(cdm7::Buffer *b) : b_(b) {}
+    void Destroy() override {
+        if (b_) b_->Destroy();
+        delete this;
+    }
+    uint32_t Capacity() const override { return b_ ? b_->Capacity() : 0; }
+    uint8_t *Data() override { return b_ ? b_->Data() : nullptr; }
+    void SetSize(uint32_t s) override {
+        if (b_) b_->SetSize(s);
+    }
+    uint32_t Size() const override { return b_ ? b_->Size() : 0; }
+
+private:
+    ~CdmBuffer7() override {}
+    cdm7::Buffer *b_;
+};
+
+class Block7 final : public cdm7::DecryptedBlock {
+public:
+    void SetDecryptedBuffer(cdm7::Buffer *b) override { buf = b; }
+    cdm7::Buffer *DecryptedBuffer() override { return buf; }
+    void SetTimestamp(int64_t t) override { ts = t; }
+    int64_t Timestamp() const override { return ts; }
+    cdm7::Buffer *buf = nullptr;
+    int64_t ts = 0;
+};
+
+class Host7Bridge final : public cdm7::Host_7 {
+public:
+    explicit Host7Bridge(tvf_cdm *c) : c_(c) {}
+    cdm7::Buffer *Allocate(uint32_t capacity) override { return new SimpleBuffer7(capacity); }
+    void SetTimer(int64_t delay_ms, void *context) override { c_->host.SetTimer(delay_ms, context); }
+    cdm7::Time GetCurrentWallTime() override { return c_->host.GetCurrentWallTime(); }
+    void OnResolveNewSessionPromise(uint32_t p, const char *sid, uint32_t n) override {
+        c_->host.OnResolveNewSessionPromise(p, sid, n);
+    }
+    void OnResolvePromise(uint32_t p) override { c_->host.OnResolvePromise(p); }
+    void OnRejectPromise(uint32_t p, cdm7::Error e, uint32_t code, const char *msg, uint32_t n) override {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "%.*s (error %u, code %u)", (int) (msg ? n : 0), msg ? msg : "", (unsigned) e,
+                 (unsigned) code);
+        settle(c_, p, false, "", buf);
+    }
+    void OnSessionMessage(const char *sid, uint32_t sidn, cdm7::MessageType t, const char *msg, uint32_t n,
+                          const char *, uint32_t) override {
+        c_->host.OnSessionMessage(sid, sidn, (cdm::MessageType) t, msg, n);
+    }
+    void OnSessionKeysChange(const char *sid, uint32_t sidn, bool add, const cdm7::KeyInformation *ki,
+                             uint32_t n) override {
+        std::vector<cdm::KeyInformation> k(n);
+        for (uint32_t i = 0; i < n; i++) {
+            k[i].key_id = ki[i].key_id;
+            k[i].key_id_size = ki[i].key_id_size;
+            k[i].status = (cdm::KeyStatus) ki[i].status;
+            k[i].system_code = ki[i].system_code;
+        }
+        c_->host.OnSessionKeysChange(sid, sidn, add, k.empty() ? nullptr : k.data(), n);
+    }
+    void OnExpirationChange(const char *sid, uint32_t sidn, cdm7::Time t) override {
+        c_->host.OnExpirationChange(sid, sidn, t);
+    }
+    void OnSessionClosed(const char *sid, uint32_t sidn) override { c_->host.OnSessionClosed(sid, sidn); }
+    void OnLegacySessionError(const char *, uint32_t, cdm7::Error, uint32_t, const char *, uint32_t) override {}
+    void SendPlatformChallenge(const char *sid, uint32_t sidn, const char *ch, uint32_t n) override {
+        c_->host.SendPlatformChallenge(sid, sidn, ch, n);
+    }
+    void EnableOutputProtection(uint32_t) override {}
+    void QueryOutputProtectionStatus() override { c_->host.QueryOutputProtectionStatus(); }
+    void OnDeferredInitializationDone(cdm7::StreamType, cdm7::Status) override {}
+    cdm7::FileIO *CreateFileIO(cdm7::FileIOClient *) override { return nullptr; }
+
+private:
+    tvf_cdm *c_;
+};
+
+class Module7 final : public cdm::ContentDecryptionModule_11 {
+public:
+    Module7(cdm7::ContentDecryptionModule_7 *m, tvf_cdm *c) : m_(m), c_(c) {}
+    void Initialize(bool, bool, bool) override { c_->host.OnInitialized(true); }
+    void GetStatusForPolicy(uint32_t promise_id, const cdm::Policy &) override {
+        static const char e[] = "GetStatusForPolicy";
+        c_->host.OnRejectPromise(promise_id, cdm::kExceptionNotSupportedError, 0, e, sizeof(e) - 1);
+    }
+    void SetServerCertificate(uint32_t p, const uint8_t *d, uint32_t n) override {
+        m_->SetServerCertificate(p, d, n);
+    }
+    void CreateSessionAndGenerateRequest(uint32_t p, cdm::SessionType st, cdm::InitDataType t, const uint8_t *d,
+                                         uint32_t n) override {
+        const char *s = t == cdm::kCenc ? "cenc" : t == cdm::kKeyIds ? "keyids" : "webm";
+        m_->CreateSessionAndGenerateRequest(p, (cdm7::SessionType) st, s, (uint32_t) strlen(s), d, n);
+    }
+    void LoadSession(uint32_t p, cdm::SessionType st, const char *sid, uint32_t n) override {
+        m_->LoadSession(p, (cdm7::SessionType) st, sid, n);
+    }
+    void UpdateSession(uint32_t p, const char *sid, uint32_t sidn, const uint8_t *d, uint32_t n) override {
+        m_->UpdateSession(p, sid, sidn, d, n);
+    }
+    void CloseSession(uint32_t p, const char *sid, uint32_t n) override { m_->CloseSession(p, sid, n); }
+    void RemoveSession(uint32_t p, const char *sid, uint32_t n) override { m_->RemoveSession(p, sid, n); }
+    void TimerExpired(void *context) override { m_->TimerExpired(context); }
+    cdm::Status Decrypt(const cdm::InputBuffer_2 &in, cdm::DecryptedBlock *out, cdm::StreamType type) override {
+        cdm7::InputBuffer b;
+        b.data = in.data;
+        b.data_size = in.data_size;
+        b.reserved1 = 0;
+        b.key_id = in.key_id;
+        b.key_id_size = in.key_id_size;
+        uint8_t iv[16] = {};
+        if (in.iv) memcpy(iv, in.iv, std::min((size_t) in.iv_size, sizeof(iv)));
+        b.iv = iv;
+        b.iv_size = sizeof(iv);
+        std::vector<cdm7::SubsampleEntry> subs;
+        subs.reserve(in.num_subsamples);
+        for (uint32_t i = 0; i < in.num_subsamples; i++)
+            subs.push_back(cdm7::SubsampleEntry(in.subsamples[i].clear_bytes, in.subsamples[i].cipher_bytes));
+        b.subsamples = subs.empty() ? nullptr : subs.data();
+        b.num_subsamples = in.num_subsamples;
+        b.timestamp = in.timestamp;
+        b.reserved2 = 0;
+        b.reserved3 = 0;
+        /* 0: PlayReadyKeySession returns clear bytes for both audio and video.
+         * 1 would return SVP metadata with a DRM_DECRYPT_CONTEXT whose cipher
+         * pointer is only valid in this process, so the TV pipeline's decryptor
+         * plugin in atlvdec cannot clone it. */
+        b.is_video = 0;
+        Block7 blk;
+        cdm7::Status st = m_->Decrypt(b, &blk);
+        if (st == cdm7::kSuccess && blk.buf) {
+            out->SetDecryptedBuffer(new CdmBuffer7(blk.buf));
+            blk.buf = nullptr;
+        } else if (blk.buf) {
+            blk.buf->Destroy();
+        }
+        out->SetTimestamp(blk.ts);
+        return (cdm::Status) st;
+    }
+    cdm::Status InitializeAudioDecoder(const cdm::AudioDecoderConfig_2 &) override { return cdm::kDecodeError; }
+    cdm::Status InitializeVideoDecoder(const cdm::VideoDecoderConfig_2 &) override { return cdm::kDecodeError; }
+    void DeinitializeDecoder(cdm::StreamType) override {}
+    void ResetDecoder(cdm::StreamType) override {}
+    cdm::Status DecryptAndDecodeFrame(const cdm::InputBuffer_2 &, cdm::VideoFrame *) override {
+        return cdm::kDecodeError;
+    }
+    cdm::Status DecryptAndDecodeSamples(const cdm::InputBuffer_2 &, cdm::AudioFrames *) override {
+        return cdm::kDecodeError;
+    }
+    void OnPlatformChallengeResponse(const cdm::PlatformChallengeResponse &r) override {
+        cdm7::PlatformChallengeResponse p = {};
+        p.signed_data = r.signed_data;
+        p.signed_data_length = r.signed_data_length;
+        p.signed_data_signature = r.signed_data_signature;
+        p.signed_data_signature_length = r.signed_data_signature_length;
+        p.platform_key_certificate = r.platform_key_certificate;
+        p.platform_key_certificate_length = r.platform_key_certificate_length;
+        m_->OnPlatformChallengeResponse(p);
+    }
+    void OnQueryOutputProtectionStatus(cdm::QueryResult r, uint32_t links, uint32_t protection) override {
+        m_->OnQueryOutputProtectionStatus((cdm7::QueryResult) r, links, protection);
+    }
+    void OnStorageId(uint32_t, const uint8_t *, uint32_t) override {}
+    void Destroy() override {
+        m_->Destroy();
+        delete this;
+    }
+
+private:
+    ~Module7() override {}
+    cdm7::ContentDecryptionModule_7 *m_;
+    tvf_cdm *c_;
+};
+
 void destroy(tvf_cdm *c) {
     delete c->tasks; /* waits for running tasks */
     c->tasks = nullptr;
@@ -686,6 +882,8 @@ void destroy(tvf_cdm *c) {
         if (c->mod) c->mod->Destroy();
         c->mod = nullptr;
     }
+    delete static_cast<Host7Bridge *>(c->host7);
+    c->host7 = nullptr;
     mt_log("[cdm] %s: instance destroyed", c->ks.c_str());
     delete c;
 }
@@ -695,13 +893,6 @@ void destroy(tvf_cdm *c) {
 extern "C" {
 
 int cdm_supported(const char *key_system) {
-    /* PlayReady does not run in an app's process: the Porting Kit needs the
-     * secure partition (/dev/mmcblk0p26) and root devices (/dev/lg/crypto0),
-     * in the app jail -> Drm_Initialize fails (on the TV on 2 Nov, PmLog
-     * DRM_TEE_PROXY_BASE_AllocTEEContext). No Luna service as with Widevine.
-     * So do not offer it for EME; PlayReady stays on the OIPF path (LG's DRM service
-     * and the pipeline). TVF_CDM_PLAYREADY=1 offers it anyway (experiments). */
-    if (is_playready(key_system) && !getenv("TVF_CDM_PLAYREADY")) return 0;
     Library *l = library_for(key_system);
     return l && l->usable();
 }
@@ -714,7 +905,16 @@ const char *cdm_drm_type(const char *key_system) {
 
 int cdm_svp_version(const char *key_system) {
     Library *l = library_for(key_system);
-    return l && l->interface == cdm::ContentDecryptionModule_8::kVersion ? 30 : 40;
+    /* webOS 4's Widevine v8 and PlayReady CDM_7 both use SVP metadata version 30 */
+    return l && (l->interface == cdm::ContentDecryptionModule_8::kVersion || l->interface == 7) ? 30 : 40;
+}
+
+int cdm_secure_video(const char *key_system) {
+    /* Widevine v8's video Decrypt returns SVP metadata the TV pipeline consumes.
+     * PlayReady's SVP metadata embeds an app-process DRM_DECRYPT_CONTEXT pointer,
+     * which the TV's decryptor plugin in atlvdec cannot clone across processes;
+     * PlayReady video is decrypted to clear bytes in the app instead. */
+    return is_widevine(key_system) ? 1 : 0;
 }
 
 const char *cdm_key_system_for_uuid(const char *uuid) {
@@ -753,9 +953,10 @@ tvf_cdm *cdm_open(const char *key_system, const cdm_events *ev, void *user, char
     c->dir = std::string(cdm_dir()) + "/" + key_system;
     mkdirs(c->dir);
     c->tasks = new Tasks();
+    if (l->interface == 7) c->host7 = new Host7Bridge(c);
     int64_t t0 = mt_now_ns();
     void *m = nullptr;
-    for (int v : {11, 10, 8}) {
+    for (int v : {11, 10, 8, 7}) {
         if (v > l->interface) continue;
         c->version = v;
         m = l->create(v, key_system, (uint32_t) strlen(key_system), get_host, c);
@@ -769,6 +970,9 @@ tvf_cdm *cdm_open(const char *key_system, const cdm_events *ev, void *user, char
             mt_log("[cdm] %s: unknown function table", l->path);
             m = nullptr; /* not even Destroy() can be called safely */
         }
+    } else if (m && c->version == 7) {
+        m = static_cast<cdm::ContentDecryptionModule_11 *>(
+            new Module7(static_cast<cdm7::ContentDecryptionModule_7 *>(m), c));
     }
     if (!m) {
         snprintf(err, errn, "CreateCdmInstance(%s) rejected", key_system);
@@ -955,11 +1159,14 @@ int cdm_decrypt(tvf_cdm *c, int video, const cdm_sample *s, const uint8_t *data,
         if (blk.buf) blk.buf->Destroy();
         return st != cdm::kSuccess ? (int) st : (int) cdm::kDecryptError;
     }
-    SimpleBuffer *b = static_cast<SimpleBuffer *>(blk.buf);
-    *outn = b->Size();
-    *out = b->take();
-    b->Destroy();
-    return *out ? 0 : (int) cdm::kDecryptError;
+    uint32_t out_size = blk.buf->Size();
+    uint8_t *o = (uint8_t *) malloc(out_size ? out_size : 1);
+    if (o && out_size) memcpy(o, blk.buf->Data(), out_size);
+    blk.buf->Destroy();
+    if (!o) return (int) cdm::kDecryptError;
+    *outn = out_size;
+    *out = o;
+    return 0;
 }
 
 tvf_cdm *cdm_find_session(const char *sid) {
