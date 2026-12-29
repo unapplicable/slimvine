@@ -154,7 +154,7 @@ Replace the prototype global `SLIMVINE_WIDEVINE` env with per-stream/per-codec m
   An old wrapper `atlvdec` with a newer runtime, or a newer wrapper with an older runtime,
   must still play clear streams and must report DRM/secure-pipeline unavailable rather than
   break.
-- `native/atlvdec/sf.c` `build_load()` emits `option.drm` / `svpVersion` from the received
+- `native/atlvdec/sf.c` `build_load()` emits `option.drm` and `option.externalStreamingInfo.svpVersion` from the received
   descriptor, not from an env variable, and only for streams that need the secure pipeline.
 - `native/atlvdec/caps.c` / `hwcaps.json` / handshake advertise which `drmType` +
   `svpVersion` the TV decoder path supports. TV firmware/model specifics stay in

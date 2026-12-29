@@ -50,7 +50,10 @@ the Media3 Demo App:
 - Media3 `Widevine DASH (policy tests) / HW secure all (L1)`:
   - `ATL: DRM: provider slimvine active for edef8ba9-... (L1, secure pipeline WIDEVINE_MODULAR/30)`
   - 2048-byte key request, Widevine test license accepted (1765 bytes), 8 usable keys.
-  - Starfish Load contained `"drm":{"type":"WIDEVINE_MODULAR"},"svpVersion":30` and presented the
-    first frame; audio feeds ran with 0 errors; adaptive 320x142 -> 854x380 switch worked without
-    the earlier Media3 input-buffer error.
+  - Starfish Load contained `"drm":{"type":"WIDEVINE_MODULAR"}` and
+    `option.externalStreamingInfo.svpVersion:30` (matching Kodi/tvfrontend; keeping `svpVersion` at
+    `option` level let the secure pipeline stall after about 150 s) and `provider` set to the app id;
+    it presented the first frame and played continuously past 5 minutes.
+  - Audio feeds ran with 0 errors; adaptive 320x142 -> 854x380 -> 1280x570 -> 1920x856 switches
+    worked without the earlier Media3 input-buffer error.
 - ClearKey software tests (`runtime-build/tests/clearkey-test.sh`) still pass on the WebOS-ATL branch.

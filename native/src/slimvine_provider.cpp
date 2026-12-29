@@ -7,6 +7,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
@@ -293,7 +294,9 @@ int decrypt_fn(void *inst, const atl_drm_sample *sample, atl_drm_decrypt_result 
     }
     std::vector<uint32_t> subs;
     cdm_sample s = {};
-    s.pts_us = sample->pts_us;
+    // tvfrontend's webmedia feeds the webOS 4 CDM v8 secure path timestamp 0: InputBuffer.timestamp is not
+    // used for the SVP records from Decrypt().
+    s.pts_us = 0;
     s.crypt = sample->crypt_blocks;
     s.skip = sample->skip_blocks;
     if (sample->mode == ATL_DRM_CRYPTO_UNENCRYPTED || sample->data_len == 0) {
@@ -339,10 +342,16 @@ int decrypt_fn(void *inst, const atl_drm_sample *sample, atl_drm_decrypt_result 
         s.kid = sample->key;
         s.kid_len = (uint32_t) sample->key_len;
     }
+    static std::atomic<unsigned long> vid_calls{0}, aud_calls{0};
+    unsigned long call_no = sample->video ? ++vid_calls : ++aud_calls;
     uint8_t *out = nullptr;
     uint32_t outn = 0;
     int rc = cdm_decrypt(in->cdm, sample->video ? 1 : 0, &s, sample->data,
                          (uint32_t) sample->data_len, &out, &outn);
+    if (getenv("SLIMVINE_DEBUG_DECRYPT") &&
+        ((sample->video && (call_no <= 3 || call_no % 250 == 0)) || (!sample->video && (call_no <= 3 || call_no % 500 == 0))))
+        fprintf(stderr, "SLIMVINE: decrypt#%lu video=%d rc=%d mode=%d in=%zu out=%u pts=%lld\n",
+                call_no, sample->video ? 1 : 0, rc, (int) sample->mode, sample->data_len, outn, (long long) sample->pts_us);
     if (rc != 0) {
         char e[128];
         snprintf(e, sizeof(e), "cdm decrypt failed rc=%d (mode=%d video=%d size=%zu)",
