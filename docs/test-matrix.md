@@ -42,10 +42,13 @@ checked for license acceptance, first frame presented, and Starfish stats.
 - `native_set_drm` is missing in the current test runtime (`UnsatisfiedLinkError`
   is caught); production needs the rebuilt translation-layer native and no
   `ATLVDEC_TEST_DRM` injection.
-- CPU-rendered startup (`ATL_GL=sw` / `run/gpu-off`) fails loading
+- CPU-rendered startup (`ATL_GL=sw` / `run/gpu-off`) failed loading
   `libwvcdm_shared.so` with `libgmp.so.3: cannot enable executable stack as
-  shared object requires: Invalid argument`; GPU startup loads it. Needs a
-  WebOS-ATL/launcher or provider fix for TVs/apps running CPU-only.
+  shared object requires: Invalid argument`; GPU startup loaded it. Fixed in
+  the WebOS-ATL branch launcher by preloading `/usr/lib/libgmp.so.3` when
+  `ATL_DRM_PROVIDER` is configured; verified with the test wrapper in CPU mode
+  (provider active, license accepted). The manager runtime itself was not
+  redeployed for this test.
 - License renewal needs an async channel from the provider/MediaDrm to the app
   or a provider-side renewal mechanism.
 - `Secure -> Clear -> Secure (cenc)` was only tested in its first encrypted
