@@ -57,3 +57,5 @@ the Media3 Demo App:
   - Audio feeds ran with 0 errors; adaptive 320x142 -> 854x380 -> 1280x570 -> 1920x856 switches
     worked without the earlier Media3 input-buffer error.
 - ClearKey software tests (`runtime-build/tests/clearkey-test.sh`) still pass on the WebOS-ATL branch.
+
+See [`docs/test-matrix.md`](test-matrix.md) for the 2026-12-29 TV sample matrix and known gaps.

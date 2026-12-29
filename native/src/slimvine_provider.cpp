@@ -176,8 +176,15 @@ int get_key_request_fn(void *inst, const uint8_t *sid, size_t sid_len, const uin
     }
     char cdm_sid[256] = "";
     char e[256] = "";
+    const char *init_type = (mime_type && (strstr(mime_type, "webm") || strstr(mime_type, "WebM"))) ? "webm" : "cenc";
+    if (getenv("SLIMVINE_DEBUG_DECRYPT")) {
+        fprintf(stderr, "SLIMVINE: get_key_request mime=%s init=%zu key_type=%d type=%s first=", mime_type ? mime_type : "-",
+                init_len, key_type, init_type);
+        for (size_t i = 0; i < init_len && i < 16; i++) fprintf(stderr, "%02x", init[i]);
+        fprintf(stderr, "\n");
+    }
     int persistent = key_type == 2 ? 1 : 0; /* KEY_TYPE_OFFLINE */
-    if (cdm_create_session(in->cdm, persistent, "cenc", init_len ? init : nullptr, (uint32_t) init_len,
+    if (cdm_create_session(in->cdm, persistent, init_type, init_len ? init : nullptr, (uint32_t) init_len,
                            cdm_sid, sizeof(cdm_sid), e, sizeof(e)) != 0) {
         set_err(err, errn, e[0] ? e : "cdm_create_session failed");
         fprintf(stderr, "SLIMVINE: create_session failed: %s\n", e[0] ? e : "?");
