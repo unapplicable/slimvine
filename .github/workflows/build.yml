@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   armel:
     runs-on: ubuntu-latest
@@ -23,9 +26,57 @@ jobs:
           test -s dist/slimvine-pr/slimvine-pr-probe
           test -s dist/slimvine-pr/manifest.json
           ls -l dist/slimvine-wv dist/slimvine-pr
+      - name: Package release bundles
+        run: |
+          mkdir -p dist/release
+          tar -C dist -czf dist/release/slimvine-wv.tar.gz slimvine-wv
+          tar -C dist -czf dist/release/slimvine-pr.tar.gz slimvine-pr
+          (cd dist/release && sha256sum *.tar.gz > SHA256SUMS)
+          ls -l dist/release
       - uses: actions/upload-artifact@v4
         with:
           name: slimvine-armel
           path: |
             dist/slimvine-wv/
             dist/slimvine-pr/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slimvine-release
+          path: dist/release/*
+
+  release:
+    needs: armel
+    if: |
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: slimvine-release
+          path: release-assets
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA::7}"
+          short_sha="${GITHUB_SHA::7}"
+          cat > notes.md <<EOF
+          Automated armel build from commit [\`${short_sha}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}) (workflow run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}).
+
+          Assets:
+          - \`slimvine-wv.tar.gz\` — Widevine plugin bundle (\`slimvine-wv.so\`, probe, manifest)
+          - \`slimvine-pr.tar.gz\` — PlayReady plugin bundle (\`slimvine-pr.so\`, probe, manifest)
+          - \`SHA256SUMS\` — checksums for both bundles
+          EOF
+          ls -l release-assets
+          mapfile -t assets < <(find release-assets -type f | sort)
+          gh release create "$tag" \
+            -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "slimvine build ${GITHUB_RUN_NUMBER} (${short_sha})" \
+            --notes-file notes.md \
+            "${assets[@]}"

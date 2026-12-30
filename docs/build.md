@@ -103,10 +103,17 @@ helper target from `native/atlvdec/` and is not linked into either plugin.
 
 `.github/workflows/build.yml` runs on push, pull request and manual dispatch.
 It checks out the repository, calls `sh native/build.sh "$PWD/dist"`, checks
-that all six bundle files exist, and uploads the `dist/slimvine-wv/` and
-`dist/slimvine-pr/` directories as the `slimvine-armel` artifact. The same
-stretch container and Makefile are used locally and in CI, so local and CI
-builds share the same glibc target.
+that all six bundle files exist, packages them into `slimvine-wv.tar.gz` and
+`slimvine-pr.tar.gz` with `SHA256SUMS`, and uploads the action artifacts
+(`slimvine-armel` and `slimvine-release`). The same stretch container and
+Makefile are used locally and in CI, so local and CI builds share the same
+glibc target.
+
+On pushes/manual runs for `main`, the workflow also creates a GitHub Release
+tagged `build-<run-id>-<run-attempt>-<short-sha>` with the two tarballs and
+`SHA256SUMS` attached, so bundles can be downloaded from the Releases page
+instead of an Actions run console. Each run creates a new immutable tag; no
+tag is ever moved or reused.
 
 ## glibc and ABI checks
 
