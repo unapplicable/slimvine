@@ -11,11 +11,12 @@ OBJ := $(OUT)/obj
 
 ARCH_FLAGS := -march=armv7-a -mfpu=neon -mfloat-abi=softfp -mthumb
 CPPFLAGS_BUILD := -Iinclude -Icommon
-CFLAGS_BUILD := -O2 -Wall -Wextra $(ARCH_FLAGS) -pthread $(CPPFLAGS_BUILD)
-CXXFLAGS_BUILD := -std=gnu++14 -O2 -Wall -Wextra -fPIC \
+SIZE_FLAGS := -ffunction-sections -fdata-sections -fvisibility=hidden
+CFLAGS_BUILD := -O2 $(SIZE_FLAGS) -Wall -Wextra $(ARCH_FLAGS) -pthread $(CPPFLAGS_BUILD)
+CXXFLAGS_BUILD := -std=gnu++14 -O2 $(SIZE_FLAGS) -Wall -Wextra -fPIC \
 	$(ARCH_FLAGS) -fno-stack-protector -pthread $(CPPFLAGS_BUILD)
-LDFLAGS_PLUGIN := -shared -Wl,--no-undefined -static-libstdc++ -static-libgcc \
-	$(ARCH_FLAGS)
+LDFLAGS_PLUGIN := -shared -Wl,--no-undefined -Wl,--gc-sections \
+	-Wl,--exclude-libs,ALL -static-libstdc++ -static-libgcc $(ARCH_FLAGS)
 
 COMMON_C := common/log.c
 COMMON_CXX := common/cdm_library.cpp common/cdm_runtime.cpp common/provider_core.cpp

@@ -89,8 +89,10 @@ The verified Widevine samples were:
 - `Secure -> Clear -> Secure` transition: per-stream `native_set_drm` opened
   secure streams with `WIDEVINE_MODULAR/30` and clear streams without DRM.
 
-The split `slimvine-wv.so` / `slimvine-wv-probe` artifacts are built with the
-same common runtime and Widevine backend. A TV run of the split binaries
-should be recorded in `docs/test-matrix.md` when deployed; the historical
-combined-binary results remain the functional reference for the underlying
-CDM access.
+The split, size-optimized `slimvine-wv.so` (145,748 bytes) and
+`slimvine-wv-probe` artifacts were also verified on the TV through the stock
+manager launcher with `active.conf` pointing at the split plugins:
+`60fps DASH / HD (MP4, H264, Widevine cenc)` and
+`Widevine DASH (WebM, VP9) / HD (cenc, full-sample)` both showed provider
+`slimvine-wv`, licence accepted, first frame, 47-48 FRAMEREADY/10 s and 0
+errors. See `docs/test-matrix.md`.

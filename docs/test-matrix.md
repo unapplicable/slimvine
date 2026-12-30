@@ -1,19 +1,39 @@
-# TV test matrix (2026-12-29)
+# TV test matrix (2026-12-29, split/optimized update 2026-12-30)
 
 LG 65SM9010PLA (webOS 4.10.2), WebOS-ATL `feature/drm-provider-cutout`.
 Final verification (2026-12-29) used the rebuilt full ATL runtime
 (`atl32-renewal2-52478906342.sqfs`: updated `libtranslation_layer_main.so` and
 `api-impl.jar` with `MediaCodec.native_set_drm` and DRM renewal events), the
 production `atlvdec` built from the branch, and the real slimvine provider
-with no `ATLVDEC_TEST_DRM` injection. These rows were collected with the
+with no `ATLVDEC_TEST_DRM` injection. Most rows below were collected with the
 combined provider plugin before the repository was split into
-`slimvine-wv.so` and `slimvine-pr.so`; the split artifacts are built and
-verified at the armel ABI/build level by `docs/build.md` and should be added
-to this matrix when deployed to a TV. Each sample was started through Media3
-Demo 1.11.2 and checked for license acceptance, first frame presented, and
-Starfish stats. Earlier rows below were collected with the preceding test
-wrapper; the renewal/transition/ClearKey rows were re-verified on the
-rebuilt runtime.
+`slimvine-wv.so` and `slimvine-pr.so`; the split, size-optimized artifacts
+were verified on the TV separately (see below). Each sample was started
+through Media3 Demo 1.11.2 and checked for license acceptance, first frame
+presented, and Starfish stats. Earlier rows below were collected with the
+preceding test wrapper; the renewal/transition/ClearKey rows were re-verified
+on the rebuilt runtime.
+
+## Split, size-optimized plugins (2026-12-30)
+
+`native/Makefile` was updated to `-O2 -ffunction-sections -fdata-sections
+-fvisibility=hidden -Wl,--gc-sections -Wl,--exclude-libs,ALL`, reducing each
+plugin from 1,047,556 bytes to 145,748 bytes while still exporting
+`atl_drm_provider_get`. The two split plugin directories/probes were installed
+under the manager's `run/drm/` with `active.conf` pointing at both, and
+started through the stock manager launcher:
+
+| Plugin | Sample | Result |
+|---|---|---|
+| `slimvine-wv.so` | `60fps DASH / HD (MP4, H264, Widevine cenc)` | `provider slimvine-wv` active, CDM session request 2035 bytes, license accepted (4 usable keys), first frame, 47 FRAMEREADY/10 s, 0 errors |
+| `slimvine-wv.so` | `Widevine DASH (WebM, VP9) / HD (cenc, full-sample)` | `provider slimvine-wv` active, CDM session request 2048 bytes, license accepted (8 usable keys), first frame, 48 FRAMEREADY/10 s, 0 errors |
+| `slimvine-pr.so` | `SmoothStreaming / Super speed (MP4, H264, PlayReady)` | `provider slimvine-pr` active, CDM session request 6634 bytes, license accepted, first frame, 48 FRAMEREADY/10 s, 0 playback errors |
+| `slimvine-pr.so` | `SmoothStreaming / Tears of Steel (MP4, H264, PlayReady)` (temporary test-app sample using Microsoft's `tearsofsteel_4k.ism.smoothstreaming/manifest`) | `provider slimvine-pr` active, CDM session request 6610 bytes, license accepted, first frame, 48 FRAMEREADY/10 s, 0 playback errors |
+
+Both split probes ran on the TV with rc=0 (`slimvine-wv`: `WIDEVINE_MODULAR/30`;
+`slimvine-pr`: `PLAYREADY/30`). The temporary second PlayReady sample entry was
+removed by restoring the original test-app APK after the test; `/tmp` sample
+selection files were removed as well.
 
 ## Widevine / encryptions and codecs
 

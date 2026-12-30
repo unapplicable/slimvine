@@ -71,9 +71,12 @@ make -C native OUT=/out verify
 - `common/probe.c` is compiled twice with different
   `SLIMVINE_PROBE_UUID`/`SLIMVINE_PROBE_NAME` macros to make the two probe
   binaries. Each probe binary checks only its own UUID.
-- Plugin links use `-shared -Wl,--no-undefined -static-libstdc++ -static-libgcc`.
-  Internal common symbols are not required to be exported; each `.so` exports
-  `atl_drm_provider_get`.
+- Plugin links use `-shared -Wl,--no-undefined -Wl,--gc-sections
+  -Wl,--exclude-libs,ALL -static-libstdc++ -static-libgcc`.
+- Compilation uses `-O2 -ffunction-sections -fdata-sections -fvisibility=hidden`
+  so only `atl_drm_provider_get` (plus linker plumbing) is exported and
+  unreferenced static-library sections are dropped. This keeps each plugin at
+  about 146 KB stripped instead of ~1 MB; no debug symbols are present.
 
 Manual cross compilation outside a container is also supported if the
 armel toolchain is on `PATH`:

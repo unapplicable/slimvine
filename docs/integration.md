@@ -123,8 +123,11 @@ Historical combined-binary TV results (2026-12-29) are recorded in
 The split plugins are a refactor of the same provider logic into
 `slimvine-wv.so` / `slimvine-pr.so` with separate probes and the common
 backend runtime. Their armel stretch build is verified by the build script
-and CI; when deployed to a TV, record the split-plugin results in
-`docs/test-matrix.md`.
+and CI, and the size-optimized split plugins were verified on the TV on
+2026-12-30 through the stock manager launcher: two Widevine videos (H.264
+DASH and VP9 WebM DASH) and two PlayReady videos (SuperSpeedway and Tears of
+Steel) played with license acceptance, first frame and 47-48 FRAMEREADY/10 s,
+0 playback errors. See `docs/test-matrix.md` for the results.
 
 ## Testing notes
 

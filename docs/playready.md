@@ -107,6 +107,11 @@ Media3 Demo sample `SmoothStreaming / Super speed (MP4, H264, PlayReady)`:
 - 48 FRAMEREADY/10 s, 0 errors;
 - HDS file present under the private PlayReady home.
 
-The split provider build keeps the same backend code and exposes it through
-`slimvine-pr.so`; a TV run of the split binary should be recorded in
-`docs/test-matrix.md` when deployed.
+The split, size-optimized `slimvine-pr.so` (145,748 bytes) and
+`slimvine-pr-probe` artifacts were also verified on the TV through the stock
+manager launcher with `active.conf` pointing at the split plugins:
+`SmoothStreaming / Super speed (MP4, H264, PlayReady)` and a second
+SmoothStreaming title (`Tears of Steel`, Microsoft PlayReady test stream)
+both showed provider `slimvine-pr`, licence accepted (6634 / 6610-byte
+requests), first frame, 48 FRAMEREADY/10 s and 0 playback errors. See
+`docs/test-matrix.md`.
