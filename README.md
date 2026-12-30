@@ -42,6 +42,8 @@ WebOS-ATL `v0.2.261` and later.
   deployment/verification context and testing notes.
 - `docs/build.md` — build structure, container/CI workflow and legacy
   targets.
+- `docs/tests.md` — test layers, stub CDM scenarios, and local/CI test
+  commands.
 - `docs/design.md` — overall WebOS-ATL/slimvine architecture.
 - `docs/prototype.md` — historical JNI prototype.
 - `docs/test-matrix.md` — TV sample results and known gaps.
@@ -49,7 +51,8 @@ WebOS-ATL `v0.2.261` and later.
 ## Build
 
 ```sh
-sh native/build.sh            # armel plugins, probes and bundles -> work/native/
+sh native/build.sh            # armel plugins, probes, bundles and host tests -> work/native/
+make -C native test           # host-native Catch2 tests only
 ```
 
 Produces `slimvine-wv.so`, `slimvine-pr.so`, `slimvine-wv-probe`,

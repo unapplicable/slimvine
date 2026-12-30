@@ -14,3 +14,8 @@ additional licensing conditions. The DRM interface declarations in
 `native/common/cdm_abi.h` and the implementation in `native/common/` are
 slimvine's own clean-room implementation of the documented interface
 contract in `docs/cdm-abi.md`.
+
+Host tests vendor Catch2 v2.13.10 (`native/tests/third_party/catch2/catch.hpp`)
+under the Boost Software License 1.0; the licence text is in
+`native/tests/third_party/catch2/LICENSE.txt`. Catch2 is used only by the
+host test binaries and is not linked into the TV plugins.

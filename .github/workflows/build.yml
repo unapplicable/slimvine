@@ -9,6 +9,13 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run host-native tests
+        run: make -C native test
+
   armel:
     runs-on: ubuntu-latest
     steps:
@@ -16,7 +23,7 @@ jobs:
       - name: Build armel plugins and probes
         run: |
           mkdir -p dist
-          sh native/build.sh "$PWD/dist"
+          sh native/build.sh "$PWD/dist" all
       - name: Verify artifacts
         run: |
           test -s dist/slimvine-wv/slimvine-wv.so
@@ -45,7 +52,7 @@ jobs:
           path: dist/release/*
 
   release:
-    needs: armel
+    needs: [armel, test]
     if: |
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

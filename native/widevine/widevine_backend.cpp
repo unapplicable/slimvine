@@ -19,11 +19,18 @@
 #include <string>
 #include <vector>
 
+#ifndef SLIMVINE_WV_WRAPPER_LIBRARY
+#define SLIMVINE_WV_WRAPPER_LIBRARY "/usr/lib/libwidevine-wrapper.so"
+#endif
+#ifndef SLIMVINE_WV_V8_LIBRARY
+#define SLIMVINE_WV_V8_LIBRARY "/usr/lib/libwvcdm_shared.so"
+#endif
+
 namespace slimvine {
 namespace {
 
-LibrarySlot g_widevine_slot_newer("/usr/lib/libwidevine-wrapper.so", "InitializeCdmModule_10", 11);
-LibrarySlot g_widevine_slot_v8("/usr/lib/libwvcdm_shared.so", "InitializeCdmModule", 8);
+LibrarySlot g_widevine_slot_newer(SLIMVINE_WV_WRAPPER_LIBRARY, "InitializeCdmModule_10", 11);
+LibrarySlot g_widevine_slot_v8(SLIMVINE_WV_V8_LIBRARY, "InitializeCdmModule", 8);
 LibrarySlot *g_widevine_slots[] = {&g_widevine_slot_newer, &g_widevine_slot_v8};
 
 LibrarySlot *select_slot() {
@@ -264,6 +271,15 @@ const ModuleBackend &widevine_backend() {
     static WidevineBackend backend;
     return backend;
 }
+
+#ifdef SLIMVINE_TEST_HOOKS
+void widevine_test_reset() {
+    for (LibrarySlot *slot : g_widevine_slots) {
+        slot->fit.store(0);
+        slot->tried = slot->handle != nullptr;
+    }
+}
+#endif
 
 const ProviderDescriptor &slimvine_provider_descriptor() {
     static const ProviderDescriptor descriptor = {

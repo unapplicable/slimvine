@@ -15,8 +15,11 @@ versions compatible with webOS 4's glibc 2.24.
   invocation.
 - `native/scripts/verify-artifacts.sh` — checks that the two plugin entry
   points are exported and that no GLIBC symbol newer than 2.24 is required.
-- `.github/workflows/build.yml` — GitHub Actions workflow that builds and
-  uploads the split plugin bundles.
+- `native/tests/` and `native/tests/stubs/` — Catch2 host-native unit and
+  integration tests plus the stub CDM shared library; see `docs/tests.md`.
+- `.github/workflows/build.yml` — GitHub Actions workflow that runs host
+  tests, builds and uploads the split plugin bundles, and publishes the
+  release snapshot.
 
 ## Quick build
 
@@ -30,11 +33,13 @@ sh native/build.sh /path/to/out    # custom output directory
 The wrapper detects `nerdctl` or `docker` (override with
 `CONTAINER_ENGINE=...`) and uses passwordless `sudo` when the engine needs
 it. It mounts `native/` and `tests/` read-only and the output directory
-writable at `/out`.
+writable at `/out`. By default it runs Make target `everything`, which
+builds the armel artifacts and runs the host-native Catch2 tests inside the
+same container. Pass target `all` to build armel artifacts only.
 
 ## Artifacts
 
-`sh native/build.sh` runs Make target `all`, which produces:
+`sh native/build.sh /path/to/out all` runs Make target `all`, which produces:
 
 ```
 <OUT>/slimvine-wv.so
@@ -105,12 +110,13 @@ helper target from `native/atlvdec/` and is not linked into either plugin.
 ## GitHub Actions
 
 `.github/workflows/build.yml` runs on push, pull request and manual dispatch.
-It checks out the repository, calls `sh native/build.sh "$PWD/dist"`, checks
-that all six bundle files exist, packages them into `slimvine-wv.tar.gz` and
-`slimvine-pr.tar.gz` with `SHA256SUMS`, and uploads the action artifacts
-(`slimvine-armel` and `slimvine-release`). The same stretch container and
-Makefile are used locally and in CI, so local and CI builds share the same
-glibc target.
+A native `test` job runs `make -C native test` on `ubuntu-latest`, while the
+`armel` job builds the armel artifacts in the stretch container
+(`sh native/build.sh "$PWD/dist" all`), verifies the six bundle files,
+packages `slimvine-wv.tar.gz`/`slimvine-pr.tar.gz`/`SHA256SUMS`, and uploads
+the action artifacts. The release job depends on both jobs. The same
+stretch container and Makefile are used locally and in CI, so local and CI
+builds share the same glibc target.
 
 On pushes/manual runs for `main`, the workflow also creates a GitHub Release
 tagged `build-<run-id>-<run-attempt>-<short-sha>` with the two tarballs and

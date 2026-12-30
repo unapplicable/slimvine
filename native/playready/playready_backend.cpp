@@ -19,11 +19,14 @@
 #include <string>
 #include <vector>
 
+#ifndef SLIMVINE_PR_CDM_LIBRARY
+#define SLIMVINE_PR_CDM_LIBRARY "/usr/lib/libplayreadycdmadapter.so"
+#endif
+
 namespace slimvine {
 namespace {
 
-LibrarySlot g_playready_slot("/usr/lib/libplayreadycdmadapter.so",
-                             "InitializeCdmModule", 7);
+LibrarySlot g_playready_slot(SLIMVINE_PR_CDM_LIBRARY, "InitializeCdmModule", 7);
 
 void make_dirs(const std::string &path) {
     for (size_t i = 1; i <= path.size(); i++) {
@@ -250,6 +253,13 @@ const ModuleBackend &playready_backend() {
     static PlayReadyBackend backend;
     return backend;
 }
+
+#ifdef SLIMVINE_TEST_HOOKS
+void playready_test_reset() {
+    g_playready_slot.fit.store(0);
+    g_playready_slot.tried = g_playready_slot.handle != nullptr;
+}
+#endif
 
 const ProviderDescriptor &slimvine_provider_descriptor() {
     static const ProviderDescriptor descriptor = {

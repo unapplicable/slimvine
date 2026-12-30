@@ -5,7 +5,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$ROOT/work/native}
-TARGET=${2:-all}
+TARGET=${2:-everything}
 mkdir -p "$OUT"
 
 MAKE_ARGS="TESTS_DIR=/tests"
